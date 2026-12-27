@@ -2,7 +2,6 @@
 import sys
 import ctypes
 from ctypes import wintypes
-import tkinter as tk
 
 HINTS = {
     "energy": ("①  체력 숫자", "현재 체력과 최대 체력 숫자를 함께 드래그하세요."),
@@ -38,46 +37,28 @@ def hint_layout(bounds,monitor):
     return (l+r)//2-x,(t+b)//2-y,max(100,min(680,r-l-84))
 
 class SelectorHint:
-    def __init__(self,canvas,kind,bounds,monitor,*,position=None):
+    """Draw on the same canvas that handles the selection, before mapping it."""
+    def __init__(self,canvas,kind,bounds,monitor):
         self.kind=kind
         self.canvas=canvas
         self.cx,self.cy,self.wrap=hint_layout(bounds,monitor)
-        self.panel=None
-        self.position=position
-        if position is not None:
-            # A separate mouse-transparent window stays legible over the dim layer.
-            self.panel=tk.Toplevel(canvas.winfo_toplevel(),bg="#ffe13a")
-            self.panel.withdraw()
-            self.panel.transient(canvas.winfo_toplevel())
-            self.panel.overrideredirect(True)
-            self.panel.attributes("-topmost",True)
-            frame=tk.Frame(self.panel,bg="#17191b",padx=20,pady=14)
-            frame.pack(padx=1,pady=1)
-            self.labels=[]
-            for color,size,weight in [("#ffe13a",14,"bold"),("#ffffff",12,"normal"),("#c6cbd0",10,"normal")]:
-                label=tk.Label(frame,bg="#17191b",fg=color,font=("맑은 고딕",size,weight),
-                               justify="center",wraplength=self.wrap)
-                label.pack(pady=2)
-                self.labels.append(label)
-            self.absolute=(bounds[0]+self.cx,bounds[1]+self.cy)
         self.show()
 
     def show(self,retry=False):
         title,body=HINTS[self.kind]
-        text=(title,body,"범위 크기를 조정해 다시 드래그하세요  ·  Esc 취소" if retry else "Esc 취소")
-        if self.panel is not None:
-            for label,value in zip(self.labels,text):
-                label.configure(text=value)
-            self.panel.update_idletasks()
-            w,h=self.panel.winfo_reqwidth(),self.panel.winfo_reqheight()
-            x,y=self.absolute
-            self.position(self.panel,x-w//2,y-h//2,w,h)
-            return
-        self.canvas.delete("help")
-        self.canvas.create_text(self.cx,self.cy,text="\n".join(text),anchor="center",
-            width=self.wrap,justify="center",fill="#ffe13a",tags="help",
-            font=("Apple SD Gothic Neo" if sys.platform=="darwin" else "맑은 고딕",15,"bold"))
+        footer="범위 크기를 조정해 다시 드래그하세요  ·  Esc 취소" if retry else "드래그로 지정  ·  Esc 취소"
+        canvas=self.canvas
+        canvas.delete("help")
+        family="Apple SD Gothic Neo" if sys.platform=="darwin" else "맑은 고딕"
+        card=canvas.create_rectangle(0,0,1,1,fill="#101215",outline="#ffe13a",width=2,tags="help")
+        y=0
+        for text,color,size in [(title,"#ffe13a",17),(body,"#ffffff",14),(footer,"#ffe13a" if retry else "#eeeeee",11)]:
+            item=canvas.create_text(self.cx,y,text=text,anchor="n",justify="center",
+                width=self.wrap,fill=color,font=(family,size,"bold"),tags="help")
+            y=canvas.bbox(item)[3]+9
+        height=y-9
+        canvas.coords(card,self.cx-self.wrap//2-18,-16,self.cx+self.wrap//2+18,height+16)
+        canvas.move("help",0,self.cy-height//2)
 
     def hide(self):
-        if self.panel is not None:self.panel.withdraw()
-        else:self.canvas.delete("help")
+        self.canvas.delete("help")

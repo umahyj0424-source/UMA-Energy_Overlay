@@ -621,9 +621,10 @@ class App:
             except Exception:
                 pass
         selector=tk.Toplevel(self.root)
+        selector.withdraw()
         selector.overrideredirect(True)
         selector.attributes("-topmost",True)
-        selector.attributes("-alpha",0.32)
+        selector.attributes("-alpha",0.58)
         canvas=tk.Canvas(selector,bg="black",highlightthickness=0,cursor="crosshair")
         canvas.pack(fill="both",expand=True)
         if kind!="energy" and self.rect:
@@ -632,27 +633,20 @@ class App:
         else:
             point=self.root.winfo_pointerxy()
         monitor=monitor_rect(point,(x,y,x+w,y+h))
-        set_pos(selector,x,y,w,h)
-        def place_card(panel,left,top,width,height):
-            panel.geometry(f"{width}x{height}")
-            panel.update_idletasks()
-            hwnd=native_handle(panel)
-            # WS_EX_TRANSPARENT | LAYERED | NOACTIVATE | TOOLWINDOW.
-            set_style(hwnd,-20,get_style(hwnd,-20)|0x20|0x80000|0x08000000|0x80)
-            user32.SetLayeredWindowAttributes(hwnd,0,249,0x2)
-            panel.deiconify()
-            set_pos(panel,left,top,width,height)
-        hint=SelectorHint(canvas,kind,(x,y,w,h),monitor,position=place_card if WINDOWS else None)
-        selector.focus_force()
+        hint=SelectorHint(canvas,kind,(x,y,w,h),monitor)
         start=[None,None]
         graphic=[None]
         def down(e):
-            hint.hide()
             start[:]=[e.x_root,e.y_root]
             if graphic[0] is not None:canvas.delete(graphic[0])
-            graphic[0]=canvas.create_rectangle(e.x,e.y,e.x,e.y,outline=YELLOW,width=4)
+            graphic[0]=None
         def motion(e):
             if start[0] is not None:
+                if graphic[0] is None:
+                    if (e.x_root,e.y_root)==tuple(start):return
+                    hint.hide()
+                    selector.attributes("-alpha",0.32)
+                    graphic[0]=canvas.create_rectangle(0,0,1,1,outline=YELLOW,width=4)
                 canvas.coords(graphic[0],start[0]-x,start[1]-y,e.x_root-x,e.y_root-y)
         def finish(rect=None):
             selector.destroy()
@@ -738,6 +732,7 @@ class App:
                 if graphic[0] is not None:
                     canvas.delete(graphic[0])
                     graphic[0]=None
+                selector.attributes("-alpha",0.58)
                 hint.show(retry=True)
                 selector.focus_force()
                 start[:]=[None,None]
@@ -747,6 +742,13 @@ class App:
         canvas.bind("<B1-Motion>",motion)
         canvas.bind("<ButtonRelease-1>",up)
         selector.bind("<Escape>",lambda e:finish())
+        # Install the instructions AND the drag handlers before showing the dim layer.
+        selector.geometry(f"{w}x{h}{x:+}{y:+}")
+        selector.deiconify()
+        set_pos(selector,x,y,w,h)
+        selector.lift()
+        selector.focus_force()
+        selector.update_idletasks()
 
     def reset(self):
         self.counter.reset()

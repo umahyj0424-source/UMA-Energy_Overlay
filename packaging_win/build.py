@@ -7,6 +7,9 @@ import shutil
 import subprocess
 import sys
 from urllib.request import urlopen
+from urllib.error import URLError
+from http.client import HTTPException
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -31,11 +34,28 @@ def download(url, path, sha):
     if path.exists() and digest(path) == sha:
         return
     path.parent.mkdir(exist_ok=True, parents=True)
-    with urlopen(url, timeout=120) as response, path.open("wb") as out:
-        shutil.copyfileobj(response, out)
-    if digest(path) != sha:
-        path.unlink()
-        raise RuntimeError(f"Unexpected checksum for {path.name}")
+    urls=[url]
+    if url == DATA_URL:
+        revision=DATA_URL.split("/")[-2]
+        urls.append(f"https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@{revision}/eng.traineddata")
+    tmp=path.with_name(path.name+".part")
+    for attempt in range(4):
+        source=urls[attempt%len(urls)]
+        print(f"Fetching {path.name} ({attempt+1}/4)",flush=True)
+        try:
+            with urlopen(source, timeout=90) as response, tmp.open("wb") as out:
+                shutil.copyfileobj(response, out)
+            if digest(tmp)!=sha:
+                raise ValueError("Checksum mismatch")
+            tmp.replace(path)
+            return
+        except (URLError,HTTPException,TimeoutError,ConnectionError,ValueError) as exc:
+            print(f"{source}: {exc}",flush=True)
+            if attempt==3:raise
+            time.sleep(2**attempt)
+        finally:
+            tmp.unlink(missing_ok=True)
+
 
 def run(*args, timeout=600):
     subprocess.run([str(x) for x in args], cwd=ROOT, check=True, timeout=timeout)
@@ -66,7 +86,13 @@ def collect():
         shutil.copy2(file, OCR/file.name)
     if not list(OCR.glob("*tesseract*.dll")):
         raise RuntimeError("Missing native Tesseract engine")
-    download(DATA_URL, OCR/"tessdata"/"eng.traineddata", DATA_HASH)
+    # Prefer the already authenticated installer payload if it has the exact model.
+    model=OCR/"tessdata"/"eng.traineddata"
+    bundled=next((p for p in raw.rglob("eng.traineddata") if digest(p)==DATA_HASH),None)
+    if bundled:
+        model.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(bundled,model)
+    download(DATA_URL,model,DATA_HASH)
     notices = OCR / "notices"
     notices.mkdir()
     for file in raw.rglob("*"):
