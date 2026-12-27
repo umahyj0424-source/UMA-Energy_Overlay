@@ -1,0 +1,48 @@
+name: Android screen and overlay smoke test
+on:
+  push:
+    branches: [test/android-overlay]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch Android preview from the original run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17996268482/zip" > orig.zip
+          echo "f05812a812c23f3ceb4543235057268cf362fa082ae2269ccada6379f81d1da1  orig.zip" | sha256sum -c -
+          unzip -p orig.zip UTL-Android-preview.apk > sample.apk
+      - name: Start Android 15 emulator
+        run: |
+          set -eu
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-utl-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo usermod -aG kvm "$USER"
+          sudo setfacl -m u:"$USER":rw /dev/kvm || sudo chown "$USER" /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo no | avdmanager create avd -n overlay -k 'system-images;android-35;google_apis;x86_64' -d pixel_5
+          adb start-server
+          emulator -avd overlay -no-audio -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -no-metrics > /tmp/emu.log 2>&1 &
+          for i in {1..110}; do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == '1' ]]; then break; fi
+            if ! kill -0 "$!" 2>/dev/null; then tail -30 /tmp/emu.log; exit 1; fi
+            sleep 3
+          done
+          adb shell input keyevent 82
+          adb install -r sample.apk
+          python3 android/check_overlay.py
+      - if: always()
+        run: |
+          tail -10 /tmp/emu.log || true
+          adb logcat -b crash -d -t 80 || true
+          adb logcat -d | grep -E 'dev.utl.energy|FATAL EXCEPTION|UTLTest|MediaProjection' | tail -55 || true

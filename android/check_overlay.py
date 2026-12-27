@@ -1,0 +1,47 @@
+"""Exercise the preview on a fresh CI emulator with no private content."""
+import xml.etree.ElementTree as ET
+import subprocess as sp, re, time
+
+def sh(*args):
+    return sp.check_output(["adb","shell",*map(str,args)],text=True,timeout=20)
+def tap(x,y):
+    sh("input","tap",x,y)
+def screen():
+    time.sleep(1)
+    for _ in range(3):
+        sh("uiautomator","dump","/sdcard/ui.xml")
+        xml=sh('cat','/sdcard/ui.xml')
+        if xml.strip().startswith("<?xml"):
+            nodes=list(ET.fromstring(xml).iter("node"))
+            print([(n.get("text","")[:60],n.get('resource-id','').split('/')[-1],n.get('bounds')) for n in nodes if n.get("text")],flush=True)
+            return nodes
+    raise RuntimeError("UI inaccessible")
+def click(n):
+    x,y,r,b=map(int,re.findall(r"\d+",n.get("bounds")))
+    tap((x+r)//2,(y+b)//2)
+
+pkg="dev.utl.energy.preview"
+sh("appops","set",pkg,"SYSTEM_ALERT_WINDOW","allow")
+sh("am","start","-W","-n",pkg+"/dev.utl.energy.MainActivity")
+for i in range(7):
+    nodes=screen()
+    button=next((n for n in nodes if n.get('text')=='영역'),None)
+    if button is not None:
+        print("PANEL_OK")
+        click(button)
+        time.sleep(1)
+        sh("input","swipe",370,330,638,391,350)
+        time.sleep(.8)
+        sh("input","swipe",247,297,760,318,350)
+        time.sleep(1.5)
+        found=screen()
+        assert any(n.get('text')=='영역' for n in found)
+        click(next(n for n in found if n.get('text')=='종료'))
+        time.sleep(1)
+        print("SELECTION_AND_STOP_OK")
+        break
+    nxt=next((n for n in nodes if n.get('resource-id','').endswith(('/permission_allow_button','/button1'))
+              or n.get('text','').lower() in ('화면 공유 시작','start now','start recording','share screen')),None)
+    if nxt is None:raise RuntimeError("Missing action")
+    click(nxt)
+else:raise RuntimeError('Panel not found')
