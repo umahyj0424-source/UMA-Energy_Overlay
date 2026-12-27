@@ -30,6 +30,10 @@ sh("appops","set",pkg,"SYSTEM_ALERT_WINDOW","allow")
 sh("am","start","-W","-n",pkg+"/dev.utl.energy.MainActivity")
 for i in range(7):
     nodes=screen()
+    wait=next((n for n in nodes if n.get("resource-id","").endswith("/aerr_wait")),None)
+    if wait is not None:
+        assert any("Launcher" in n.get("text","") or "System UI" in n.get("text","") for n in nodes)
+        click(wait);time.sleep(5);continue
     button=next((n for n in nodes if n.get('text')=='영역'),None)
     if button is not None:
         print("PANEL_OK")
@@ -58,7 +62,8 @@ for i in range(7):
     nxt=next((n for n in nodes if n.get('resource-id','').endswith(('/permission_allow_button','/button1','/start_button'))
               or n.get('text','').lower() in ('화면 공유 시작','start now','start recording','share screen')),None)
     if nxt is None:
-        print(sh("dumpsys","window","windows")[:2000])
+        print(sh("dumpsys","window","|","grep","mCurrentFocus"))
+        print(sh("dumpsys","activity","services",pkg)[-1800:])
         print([(n.get("resource-id"),n.get("content-desc")) for n in nodes if n.get("clickable")=="true"])
         raise RuntimeError("Missing action")
     time.sleep(1)

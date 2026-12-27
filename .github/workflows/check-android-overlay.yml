@@ -29,11 +29,11 @@ jobs:
           sudo usermod -aG kvm "$USER"
           sudo setfacl -m u:"$USER":rw /dev/kvm || sudo chown "$USER" /dev/kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sdkmanager 'platform-tools' 'emulator' 'system-images;android-34;google_apis;x86_64'
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-34;default;x86_64'
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          echo no | avdmanager create avd -n overlay -k 'system-images;android-34;google_apis;x86_64' -d pixel_5
+          echo no | avdmanager create avd -n overlay -k 'system-images;android-34;default;x86_64' -d pixel_5
           avdmanager list avd
           if ! test -e "$ANDROID_AVD_HOME/overlay.ini"; then
             found="$(find "$HOME" -type f -name overlay.ini -print -quit)"
@@ -48,9 +48,13 @@ jobs:
             if ! kill -0 "$!" 2>/dev/null; then tail -30 /tmp/emu.log; exit 1; fi
             sleep 3
           done
+          adb shell settings put system screen_off_timeout 900000
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
           adb shell input keyevent 82
           adb install -r -g sample.apk
-          sleep 8
+          sleep 12
           python3 android/check_overlay.py
       - if: always()
         run: |
