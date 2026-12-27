@@ -1,0 +1,86 @@
+name: Build apps
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          if (!(Get-Command 7z -ErrorAction SilentlyContinue) -and !(Test-Path "$env:ProgramFiles\7-Zip\7z.exe")) {
+            choco install 7zip -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "7-Zip failed" }
+          }
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.4.3 -y --no-progress --allow-downgrade
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          }
+          python -m pip install -r requirements-build.txt
+      - run: python packaging_win/build.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Windows-x64
+          path: release/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements-build.txt
+      - run: bash packaging_mac/build.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: macOS-preview
+          path: release/*
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build Android preview
+        run: |
+          gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          mkdir -p preview
+          cp android/app/build/outputs/apk/debug/app-debug.apk preview/UTL-Android-preview.apk
+          (cd preview && sha256sum *.apk > SHA256SUMS-android.txt)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Android-preview
+          path: preview/*
+          if-no-files-found: error
