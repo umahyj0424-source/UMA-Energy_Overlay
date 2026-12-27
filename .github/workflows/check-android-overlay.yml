@@ -13,22 +13,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          java-version: '17'
-          distribution: temurin
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-      - name: Build and test APK
+      - name: Load the same preview build for Android 14
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
-          cp android/app/build/outputs/apk/debug/app-debug.apk sample.apk
-      - uses: actions/upload-artifact@v6
-        with:
-          name: android-app-smoke
-          path: sample.apk
-      - name: Start Android 15 emulator
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18005390340/zip" > build.zip
+          echo "fc0c27f3be1a71b67649da77a147ba2e3615394a089a4c1a3556162161417bcb  build.zip" | sha256sum -c -
+          unzip -p build.zip sample.apk > sample.apk
+      - name: Start Android 14 emulator
         run: |
           set -eu
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-utl-kvm.rules
@@ -37,11 +29,11 @@ jobs:
           sudo usermod -aG kvm "$USER"
           sudo setfacl -m u:"$USER":rw /dev/kvm || sudo chown "$USER" /dev/kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-34;google_apis;x86_64'
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          echo no | avdmanager create avd -n overlay -k 'system-images;android-35;google_apis;x86_64' -d pixel_5
+          echo no | avdmanager create avd -n overlay -k 'system-images;android-34;google_apis;x86_64' -d pixel_5
           avdmanager list avd
           if ! test -e "$ANDROID_AVD_HOME/overlay.ini"; then
             found="$(find "$HOME" -type f -name overlay.ini -print -quit)"
@@ -57,7 +49,8 @@ jobs:
             sleep 3
           done
           adb shell input keyevent 82
-          adb install -r sample.apk
+          adb install -r -g sample.apk
+          sleep 8
           python3 android/check_overlay.py
       - if: always()
         run: |

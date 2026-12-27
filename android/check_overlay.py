@@ -8,13 +8,18 @@ def tap(x,y):
     sh("input","tap",x,y)
 def screen():
     time.sleep(1)
-    for _ in range(3):
-        sh("uiautomator","dump","/sdcard/ui.xml")
+    for _ in range(5):
+        sh("rm","-f","/sdcard/ui.xml")
+        msg=sh("uiautomator","dump","/sdcard/ui.xml")
+        if 'dumped' not in msg.lower():
+            print(msg[:120]);time.sleep(1);continue
         xml=sh('cat','/sdcard/ui.xml')
         if xml.strip().startswith("<?xml"):
             nodes=list(ET.fromstring(xml).iter("node"))
             print([(n.get("text","")[:60],n.get('resource-id','').split('/')[-1],n.get('bounds')) for n in nodes if n.get("text")],flush=True)
-            return nodes
+            if any(n.get("text") for n in nodes):return nodes
+            print(sh("dumpsys","window","|","grep","mCurrentFocus"),flush=True)
+            time.sleep(1)
     raise RuntimeError("UI inaccessible")
 def click(n):
     x,y,r,b=map(int,re.findall(r"\d+",n.get("bounds")))
@@ -50,10 +55,12 @@ for i in range(7):
         time.sleep(1)
         print("SELECTION_AND_STOP_OK")
         break
-    nxt=next((n for n in nodes if n.get('resource-id','').endswith(('/permission_allow_button','/button1'))
+    nxt=next((n for n in nodes if n.get('resource-id','').endswith(('/permission_allow_button','/button1','/start_button'))
               or n.get('text','').lower() in ('화면 공유 시작','start now','start recording','share screen')),None)
     if nxt is None:
         print(sh("dumpsys","window","windows")[:2000])
+        print([(n.get("resource-id"),n.get("content-desc")) for n in nodes if n.get("clickable")=="true"])
         raise RuntimeError("Missing action")
+    time.sleep(1)
     click(nxt)
 else:raise RuntimeError('Panel not found')
