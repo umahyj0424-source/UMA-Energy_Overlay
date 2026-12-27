@@ -21,6 +21,8 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import java.util.concurrent.TimeUnit;
 
 public final class Capture extends Service {
+    static volatile boolean running;
+    static volatile String state="화면 공유를 허용하면 추적 패널이 나타납니다.";
     private static final String CHANNEL="tracking";
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Counter count=new Counter();
@@ -43,6 +45,16 @@ public final class Capture extends Service {
         Regions(Rect digits,Rect gauge){this.digits=digits;this.gauge=gauge;}
     }
     private boolean paused;
+    private long lastFrame=-1;
+    private final Runnable frameWatch=new Runnable(){
+        @Override public void run(){
+            if(stopped||regions==null)return;
+            long now=SystemClock.elapsedRealtime();
+            count.expire(now);
+            if(now-lastFrame>=3500)count.gap("화면 갱신 대기 · 공유 확인");
+            render();ui.postDelayed(this,300);
+        }
+    };
     private long last;
     private final MediaProjection.Callback callback=new MediaProjection.Callback(){
         @Override public void onStop(){stopSelf();}
@@ -53,8 +65,10 @@ public final class Capture extends Service {
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(intent==null||"STOP".equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
         if(share!=null){hint("이미 실행 중입니다.");return START_NOT_STICKY;}
+        String stage="오버레이 권한";
         try{
             if(!Settings.canDrawOverlays(this))throw new IllegalStateException();
+            stage="화면 공유 서비스";
             NotificationManager nm=getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,"체력 추적",NotificationManager.IMPORTANCE_LOW));
             PendingIntent quit=PendingIntent.getService(this,1,new Intent(this,Capture.class).setAction("STOP"),
@@ -63,24 +77,41 @@ public final class Capture extends Service {
                 .setContentTitle("UTL 체력 추적").setContentText("화면 공유 중 · 누르면 종료")
                 .setOngoing(true).setContentIntent(quit).build();
             startForeground(17,notice,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+            stage="화면 공유 승인";
             Intent grant=intent.getParcelableExtra("grant");
             share=getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,grant);
             share.registerCallback(callback,ui);
+            stage="디스플레이 설정";
             wm=getSystemService(WindowManager.class);
+            if(Build.VERSION.SDK_INT>=30){
+                Context display=createDisplayContext(wm.getDefaultDisplay());
+                Context window=display.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,null);
+                wm=window.getSystemService(WindowManager.class);
+            }
             DisplayMetrics metrics=new DisplayMetrics();
             wm.getDefaultDisplay().getRealMetrics(metrics);
             rotation=wm.getDefaultDisplay().getRotation();
             width=metrics.widthPixels;height=metrics.heightPixels;
+            if(Build.VERSION.SDK_INT>=30){
+                Rect screen=wm.getMaximumWindowMetrics().getBounds();
+                width=screen.width();height=screen.height();
+            }
+            stage="숫자 인식기";
             worker=new HandlerThread("utl-ocr");worker.start();
             recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+            stage="화면 캡처";
             frames=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,2);
             frames.setOnImageAvailableListener(this::read,new Handler(worker.getLooper()));
             mirror=share.createVirtualDisplay("UTL",width,height,metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,frames.getSurface(),null,ui);
             if(mirror==null)throw new IllegalStateException();
+            stage="패널 표시";
             showPanel();
+            running=true;
+            state="패널 실행 중 · 게임에서 ‘영역’을 눌러 주세요.";
         }catch(Exception e){
-            hint("화면 공유를 시작하지 못했습니다. 권한을 확인하고 다시 시작하세요.");stopSelf();
+            state=stage+" 실패 · "+e.getClass().getSimpleName();
+            hint(state);stopSelf();
         }
         return START_NOT_STICKY;
     }
@@ -99,22 +130,23 @@ public final class Capture extends Service {
             last=t;
             digits=Pixels.crop(frame,active.digits);
             gauge=Pixels.crop(frame,active.gauge);
-        }catch(RuntimeException ex){return;}
+        }catch(RuntimeException ex){if(active!=null)post(active,null,-1,t,"프레임 오류 · 영역 재지정");return;}
         if(digits==null||gauge==null){post(active,null,-1,t,"영역 재지정");return;}
         double fraction=Pixels.fraction(gauge);
         if(fraction<0||!Pixels.actual(digits)){
-            post(active,null,-1,t,"미리보기·다른 화면");return;
+            post(active,null,-1,t,fraction<0?"바 영역 확인":"실제 숫자 대기");return;
         }
         try{
             int h=112,w=Math.round(h*(float)digits.getWidth()/digits.getHeight());
             Bitmap zoom=Bitmap.createScaledBitmap(digits,Math.min(1500,w),h,true);
             Text result=Tasks.await(recognizer.process(InputImage.fromBitmap(zoom,0)),2,TimeUnit.SECONDS);
             post(active,result.getText(),fraction,t,"");
-        }catch(Exception ex){post(active,null,-1,t,"OCR 대기");}
+        }catch(Exception ex){post(active,null,-1,t,"OCR 오류 · "+ex.getClass().getSimpleName());}
     }
     private void post(Regions active,String digits,double fraction,long t,String reason){
         ui.post(()->{
             if(stopped||regions!=active)return;
+            lastFrame=SystemClock.elapsedRealtime();
             count.expire(t);
             if(digits==null)count.gap(reason);else count.sample(digits,fraction,t);
             render();
@@ -174,12 +206,15 @@ public final class Capture extends Service {
         row(button("−1",()->{count.finish();count.total=Math.max(0,count.total-1);render();}),
             button("+1",()->{count.finish();count.total++;render();}),button("종료",this::stopSelf));
         pauseButton=pause;
-        pos=params(dp(184),-2);pos.x=Math.max(0,width-dp(194));pos.y=height/3;
+        pos=params(dp(184),-2);pos.x=Math.max(0,width-dp(194));pos.y=height/2;
         wm.addView(panel,pos);render();
     }
     private Button pauseButton;
     private void activate(){
         regions=number!=null&&bar!=null&&!paused?new Regions(number,bar):null;
+        ui.removeCallbacks(frameWatch);
+        lastFrame=SystemClock.elapsedRealtime();
+        if(regions!=null)ui.postDelayed(frameWatch,300);
         pauseButton.setText(paused?"재개":"정지");render();
     }
     private String shown="";
@@ -241,7 +276,9 @@ public final class Capture extends Service {
         wm.addView(selector,params(-1,-1));
     }
     @Override public void onDestroy(){
-        stopped=true;regions=null;
+        stopped=true;regions=null;ui.removeCallbacks(frameWatch);
+        if(running)state="화면 공유가 종료됐습니다.";
+        running=false;
         if(selector!=null&&selector.isAttachedToWindow())wm.removeView(selector);
         if(panel!=null&&panel.isAttachedToWindow())wm.removeView(panel);
         if(mirror!=null)mirror.release();

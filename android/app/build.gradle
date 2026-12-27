@@ -7,7 +7,7 @@ android {
         applicationId 'dev.utl.energy'
         minSdk 29
         targetSdk 35
-        versionCode 901
+        versionCode 902
         versionName '0.9.1'
     }
     compileOptions {
@@ -25,7 +25,7 @@ android {
         }
     }
     buildTypes {
-        debug { applicationIdSuffix '.preview'; versionNameSuffix '-preview' }
+        debug { applicationIdSuffix '.preview2'; versionNameSuffix '-preview.2' }
         release {
             if (System.getenv('UTL_STORE')) { signingConfig signingConfigs.production }
         }

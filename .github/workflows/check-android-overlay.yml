@@ -13,13 +13,21 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Fetch Android preview from the original run
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build and test APK
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17996268482/zip" > orig.zip
-          echo "f05812a812c23f3ceb4543235057268cf362fa082ae2269ccada6379f81d1da1  orig.zip" | sha256sum -c -
-          unzip -p orig.zip UTL-Android-preview.apk > sample.apk
+          gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          cp android/app/build/outputs/apk/debug/app-debug.apk sample.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-app-smoke
+          path: sample.apk
       - name: Start Android 15 emulator
         run: |
           set -eu
