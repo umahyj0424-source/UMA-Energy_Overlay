@@ -30,9 +30,19 @@ jobs:
           sudo setfacl -m u:"$USER":rw /dev/kvm || sudo chown "$USER" /dev/kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo no | avdmanager create avd -n overlay -k 'system-images;android-35;google_apis;x86_64' -d pixel_5
+          avdmanager list avd
+          if ! test -e "$ANDROID_AVD_HOME/overlay.ini"; then
+            found="$(find "$HOME" -type f -name overlay.ini -print -quit)"
+            test -n "$found"
+            export ANDROID_AVD_HOME="$(dirname "$found")"
+          fi
+          emulator -list-avds
           adb start-server
-          emulator -avd overlay -no-audio -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -no-metrics > /tmp/emu.log 2>&1 &
+          emulator -avd overlay -no-audio -no-window -no-snapshot -gpu swiftshader -no-boot-anim -no-metrics > /tmp/emu.log 2>&1 &
           for i in {1..110}; do
             if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == '1' ]]; then break; fi
             if ! kill -0 "$!" 2>/dev/null; then tail -30 /tmp/emu.log; exit 1; fi
